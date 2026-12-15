@@ -5,6 +5,10 @@
 内网 GitLab（`http://gitlab.example.com`）事件 → 本机分发服务 → 按 **@提及** 唤醒对应 orca bot。
 全程内网 + 本机执行，**不经过 Orca Cloud**。
 
+![整体链路：GitLab 事件源 → 本机 relay.py → orca 本地 CLI → bot 开新会话](docs/images/fig1-chain.png)
+
+*图 1｜issue 里的一行 @ 到 bot 开工，四跳全部落在内网 + 本机*
+
 ## 分发规则
 
 | GitLab 事件 | 触发条件 | 行为 |
@@ -28,6 +32,10 @@ GitLab(内网) ──POST /gitlab──> relay.py(本机 :8787)
                                         └─ orca orchestration send --to bot:<name> --type handoff
 ```
 
+![relay.py 架构：四个动作与派发链路](docs/images/fig2-architecture.png)
+
+*图 2｜relay.py 在 :8787 上做的四件事，以及它如何经本地 CLI 唤醒 bot（全程不碰 Orca Cloud）*
+
 ## 文件
 
 | 文件 | 作用 |
@@ -46,6 +54,10 @@ GitLab(内网) ──POST /gitlab──> relay.py(本机 :8787)
    - 优先复用一个标题为 `terminal_title`（默认 `gitlab-orca-relay`）的 orca 终端；没有就**自动创建**一个（会在 orca 里出现这个标签页，别关它，它就是 relay 的"发件信箱"）；
    - 句柄失效（orca 重启 / 终端被关，日志报 `terminal_handle_stale`）时，派发会自动按标题重找或重建，无需人工干预；
    - 想固定用某个终端时才手动填 `from_handle`（`term_xxx`，取法：在 orca 终端里 `echo %ORCA_TERMINAL_HANDLE%`）。
+
+![发件身份的自动获取与失效自愈流程](docs/images/fig3-handle.png)
+
+*图 3｜`acquire_from_handle()` 的求解顺序：手填 → 复用 → 创建；句柄失效后自动重取并重试一次，无需人工干预*
 3. **确认 orca CLI 可用**：终端里跑 `where orca`。找不到就把 orca 安装目录加进 PATH，relay 启动时打印 `orca=NOT FOUND`。
 4. **启动**：双击 `start-relay.bat`（或 `python relay.py`）。看到 `relay starting ... bots=[...]` 即就绪。**注意先关掉旧实例**（本服务端口重复绑定不报错，旧进程会抢答）。
 5. **放行防火墙**（管理员执行一次）：
@@ -56,6 +68,10 @@ GitLab(内网) ──POST /gitlab──> relay.py(本机 :8787)
    - URL: `http://<这台机器的内网IP>:8787/gitlab`
    - Secret token: 与 `config.json` 的 `gitlab_secret` 一致
    - Trigger: 勾 **Issues events**、**Merge request events** 和 **Comments events**（MR 派发靠前者，MR/issue 下的评论 @提及靠后者）
+
+![GitLab Webhook 配置：URL、Secret token、事件勾选](docs/images/04-gitlab-webhook.jpg)
+
+*GitLab → Settings → Webhooks：URL 指向 relay 机器的内网 IP，Secret token 与 `config.json` 一字不差。*
 7. **本机先自测**（不依赖 GitLab；会真的唤醒被 @ 的 bot）：
    ```
    python test-send.py                    # @issue-master 的新 issue
@@ -67,6 +83,14 @@ GitLab(内网) ──POST /gitlab──> relay.py(本机 :8787)
    python test-send.py --no-mention       # 无提及：应只记日志、不唤醒
    ```
 8. **GitLab 侧验证**：建一个 issue 正文写 `@issue-master 请处理 xxx`，或在其下评论 `@kb-worker 看下这个`，看 `relay.log` 和对应 bot 的聊天。
+
+![orca 里被唤醒的会话：标题由 subject 生成，正在处理](docs/images/07-bot-session.png)
+
+*跑通的样子：@ 提及落成 bot 上的新会话，状态"已工作、正在运行命令"。*
+
+![orca 里的 gitlab-orca-relay 终端标签页](docs/images/08-relay-terminal.png)
+
+*relay 的"发件信箱"：首次派发后 orca 标签栏里会出现 `gitlab-orca-relay` 终端——别关它。*
 
 ## config.json 字段
 
@@ -104,6 +128,10 @@ macOS/Linux 用 launchd / systemd user unit / `~/.config/autostart` 包一层即
 
 - orca 应用没在运行 / 机器离线时事件会丢（CLI 方案无云端排队）。relay 无重试队列，失败投递在 GitLab Webhook 页面可见，可手动重发。
 - bot 回信通道：每条派发正文末尾都带"结果投递约定"，要求 bot 把最终结果留在其会话内、并把精炼结论贴回原 GitLab issue/MR 评论。即便 bot 仍违规用 `orchestration reply` 回终端信箱，relay 的信箱消费线程（每 30s）也会把回信归档到 `results/`，三重保障不丢结果。
+
+![派发消息末尾附带的「结果投递约定（必须遵守）」](docs/images/10-reply-contract.png)
+
+*结果投递约定的实物：派发给 bot 的消息末尾三段指令——结果作为会话最终回复、需要拍板时列出选项、用户确认后再贴回 GitLab 且不 @ 任何 bot。*
 - `--subject` 长度有限（标题截 60 字符、评论截 80 字符），完整事件正文通过 `--body-file` 作为邮件正文传给 bot，payload 另落盘 `payloads/` 备查。
 - secret 注意别外泄；泄露后改 `config.json` 并同步 GitLab。
 - 循环风险：如果 bot 将来通过 GitLab 应用回帖，把它发评论用的 GitLab 用户名加进 `ignore_usernames`。

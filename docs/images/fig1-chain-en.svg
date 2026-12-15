@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 300" font-family="ui-monospace, 'Cascadia Mono', Consolas, Menlo, monospace">
+  <rect width="1080" height="300" fill="#F6F1E7"/>
+  <text x="24" y="40" font-size="13" fill="#C2402A" letter-spacing="2">FIG. 1 — THE CHAIN · FOUR HOPS, ALL LOCAL</text>
+  <text x="1056" y="40" font-size="12" fill="#8A8271" text-anchor="end">gitlab-orca-relay</text>
+
+  <!-- hop 1 -->
+  <rect x="24" y="64" width="236" height="118" rx="6" fill="#FBF8F2" stroke="#E2D9C8"/>
+  <rect x="24" y="64" width="236" height="26" rx="6" fill="#C2402A"/>
+  <rect x="24" y="80" width="236" height="10" fill="#C2402A"/>
+  <text x="36" y="82" font-size="13" fill="#F6F1E7">Event source</text>
+  <text x="36" y="112" font-size="14" fill="#1E1B16" font-weight="bold">GitLab (intranet)</text>
+  <text x="36" y="136" font-size="11.5" fill="#5A5343">new / reopened issue,</text>
+  <text x="36" y="152" font-size="11.5" fill="#5A5343">or a comment that</text>
+  <text x="36" y="168" font-size="11.5" fill="#5A5343">mentions @issue-bot</text>
+
+  <!-- hop 2 -->
+  <rect x="292" y="64" width="236" height="118" rx="6" fill="#FBF8F2" stroke="#E2D9C8"/>
+  <rect x="292" y="64" width="236" height="26" rx="6" fill="#C2402A"/>
+  <rect x="292" y="80" width="236" height="10" fill="#C2402A"/>
+  <text x="304" y="82" font-size="13" fill="#F6F1E7">Relay · local :8787</text>
+  <text x="304" y="112" font-size="14" fill="#1E1B16" font-weight="bold">relay.py</text>
+  <text x="304" y="136" font-size="11.5" fill="#5A5343">verify token → match</text>
+  <text x="304" y="152" font-size="11.5" fill="#5A5343">@mention against the</text>
+  <text x="304" y="168" font-size="11.5" fill="#5A5343">roster → dump payload</text>
+
+  <!-- hop 3 (dark) -->
+  <rect x="560" y="64" width="260" height="118" rx="6" fill="#1E1B16"/>
+  <rect x="560" y="64" width="260" height="26" rx="6" fill="#C2402A"/>
+  <rect x="560" y="80" width="260" height="10" fill="#C2402A"/>
+  <text x="572" y="82" font-size="13" fill="#F6F1E7">Local CLI</text>
+  <text x="572" y="112" font-size="12.5" fill="#F1E9D8" font-weight="bold">orca orchestration send</text>
+  <text x="572" y="136" font-size="11.5" fill="#B8AE97">--to bot:issue-bot</text>
+  <text x="572" y="152" font-size="11.5" fill="#B8AE97">--chat new · --from term_…</text>
+  <text x="572" y="168" font-size="11.5" fill="#B8AE97">runs on this machine only</text>
+
+  <!-- hop 4 -->
+  <rect x="852" y="64" width="204" height="118" rx="6" fill="#FBF8F2" stroke="#E2D9C8"/>
+  <rect x="852" y="64" width="204" height="26" rx="6" fill="#C2402A"/>
+  <rect x="852" y="80" width="204" height="10" fill="#C2402A"/>
+  <text x="864" y="82" font-size="13" fill="#F6F1E7">Consumer</text>
+  <text x="864" y="112" font-size="14" fill="#1E1B16" font-weight="bold">issue-bot</text>
+  <text x="864" y="136" font-size="11.5" fill="#5A5343">opens a new chat,</text>
+  <text x="864" y="152" font-size="11.5" fill="#5A5343">reads the issue,</text>
+  <text x="864" y="168" font-size="11.5" fill="#5A5343">digs into the code</text>
+
+  <!-- arrows -->
+  <line x1="260" y1="123" x2="292" y2="123" stroke="#C2402A" stroke-width="2"/>
+  <polygon points="292,123 284,118 284,128" fill="#C2402A"/>
+  <text x="276" y="112" font-size="10" fill="#8A8271" text-anchor="end">webhook</text>
+  <line x1="528" y1="123" x2="560" y2="123" stroke="#C2402A" stroke-width="2"/>
+  <polygon points="560,123 552,118 552,128" fill="#C2402A"/>
+  <text x="544" y="112" font-size="10" fill="#8A8271" text-anchor="end">dispatch</text>
+  <line x1="820" y1="123" x2="852" y2="123" stroke="#C2402A" stroke-width="2"/>
+  <polygon points="852,123 844,118 844,128" fill="#C2402A"/>
+  <text x="836" y="112" font-size="10" fill="#8A8271" text-anchor="end">wake</text>
+
+  <!-- footer banner -->
+  <rect x="24" y="206" width="1032" height="44" rx="6" fill="#1E1B16"/>
+  <circle cx="44" cy="228" r="5" fill="#C2402A"/>
+  <text x="60" y="233" font-size="12.5" fill="#F1E9D8">Fully intranet + local: GitLab needs no egress, no Orca Cloud hop, no public callback URL.</text>
+  <text x="24" y="276" font-size="11" fill="#8A8271">One line @ in an issue → two seconds later a working session in your local orca. Nothing leaves the network.</text>
+</svg>

@@ -5,6 +5,10 @@
 Intranet GitLab (`http://gitlab.example.com`) events → a local relay service → wakes the matching orca bot by **@mention**.
 Everything stays on your intranet and your machine — **no Orca Cloud involved**.
 
+![The chain: GitLab event source → local relay.py → local orca CLI → the bot opens a new session](docs/images/fig1-chain-en.svg)
+
+*Fig 1 — One line of @ in an issue becomes a working bot session; all four hops stay on the intranet + local machine.*
+
 ## Routing rules
 
 | GitLab event | Trigger | Behavior |
@@ -28,6 +32,10 @@ GitLab(intranet) ──POST /gitlab──> relay.py(local :8787)
                                      └─ orca orchestration send --to bot:<name> --type handoff
 ```
 
+![relay.py architecture: four actions (auth, classify, route, dump & dispatch) and the local CLI dispatch line](docs/images/fig2-architecture-en.svg)
+
+*Fig 2 — What relay.py does on :8787, and how it wakes bots through the local CLI (never Orca Cloud).*
+
 ## Files
 
 | File | Purpose |
@@ -46,6 +54,10 @@ GitLab(intranet) ──POST /gitlab──> relay.py(local :8787)
    - It reuses an existing orca terminal titled `terminal_title` (default `gitlab-orca-relay`); if none exists it **creates one automatically** (a tab appears in orca — leave it open, it is the relay's sending identity / mailbox);
    - If the handle goes stale (orca restart / terminal closed, log shows `terminal_handle_stale`), dispatch retries automatically by re-finding or recreating the terminal — no manual intervention;
    - Only fill `from_handle` manually (`term_xxx`) if you want to pin a specific terminal: run `echo %ORCA_TERMINAL_HANDLE%` inside an orca terminal to get it.
+
+![Sender identity: auto-acquire (manual → reuse by title → create) with self-healing retry on stale handles](docs/images/fig3-handle-en.svg)
+
+*Fig 3 — How the relay solves its caller identity and self-heals after an orca restart — zero manual recovery.*
 3. **Verify the orca CLI is reachable**: run `where orca` in a terminal. If not found, add the orca install directory to PATH — the relay prints `orca=NOT FOUND` at startup.
 4. **Start**: double-click `start-relay.bat` (or `python relay.py`). You're ready when you see `relay starting ... bots=[...]`. **Close any old instance first** — this service silently double-binds its port and a stale process will steal your requests.
 5. **Firewall** (admin, once):
@@ -56,6 +68,10 @@ GitLab(intranet) ──POST /gitlab──> relay.py(local :8787)
    - URL: `http://<this machine's intranet IP>:8787/gitlab`
    - Secret token: must match `gitlab_secret` in `config.json`
    - Trigger: check **Issues events**, **Merge request events** and **Comments events** (MR dispatch needs the first, comment @mentions need the last)
+
+![GitLab webhook configuration: URL, Secret token, and the Issues / Merge request / Comments event triggers](docs/images/04-gitlab-webhook.jpg)
+
+*GitLab → Settings → Webhooks: the URL points at the relay machine's intranet IP; the Secret token must match `config.json`.*
 7. **Local smoke test** (no GitLab needed; this really wakes the @'d bot):
    ```
    python test-send.py                    # new issue mentioning @issue-master
@@ -67,6 +83,14 @@ GitLab(intranet) ──POST /gitlab──> relay.py(local :8787)
    python test-send.py --no-mention       # no mention: should log only, wake nobody
    ```
 8. **End-to-end via GitLab**: create an issue with `@issue-master please handle xxx` in the body, or comment `@kb-worker take a look`, then watch `relay.log` and the bot's chat.
+
+![The woken bot session in orca: titled from the subject, state working, running commands](docs/images/07-bot-session.png)
+
+*What success looks like: the @mention lands as a new chat on the bot, already working through the event.*
+
+![The relay's dedicated 'gitlab-orca-relay' terminal tab in orca](docs/images/08-relay-terminal.png)
+
+*The relay's outbox: the `gitlab-orca-relay` terminal tab appears in orca once the relay first dispatches — leave it open.*
 
 ## config.json fields
 

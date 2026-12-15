@@ -1,0 +1,6 @@
+# local secrets & runtime artifacts
+config.json
+relay.log
+payloads/
+__pycache__/
+*.pyc

@@ -1,0 +1,21 @@
+{
+  "host": "0.0.0.0",
+  "port": 8787,
+  "gitlab_secret": "change-me-to-a-long-random-string",
+  "from_handle": "",
+  "terminal_title": "gitlab-orca-relay",
+  "bots": {
+    "issue-master": {},
+    "pr-master": {},
+    "kb-worker": { "send_type": "question" }
+  },
+  "default_bot": null,
+  "default_mr_bot": "pr-master",
+  "send_type": "handoff",
+  "chat": "new",
+  "ignore_usernames": [],
+  "payload_dir": "payloads",
+  "actions": ["open", "reopen"],
+  "mr_actions": ["open", "reopen"],
+  "dedup_seconds": 120
+}

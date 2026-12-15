@@ -4,3 +4,4 @@ relay.log
 payloads/
 __pycache__/
 *.pyc
+results/

@@ -25,6 +25,9 @@ CONFIG = json.loads((BASE / "config.json").read_text(encoding="utf-8"))
 LOG_FILE = BASE / "relay.log"
 PAYLOAD_DIR = (BASE / CONFIG.get("payload_dir", "payloads")).resolve()
 PAYLOAD_DIR.mkdir(parents=True, exist_ok=True)
+RESULTS_DIR = (BASE / CONFIG.get("results_dir", "results")).resolve()
+RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+DRAIN_INTERVAL = int(CONFIG.get("drain_interval_seconds", 30))
 
 GITLAB_SECRET = str(CONFIG.get("gitlab_secret", ""))
 DEFAULT_BOT = CONFIG.get("default_bot")
@@ -53,6 +56,15 @@ else:
     BOTS = {}
 
 MENTION_RE = re.compile(r"@([A-Za-z0-9_.\-]+)")
+
+REPLY_CONTRACT = CONFIG.get("reply_contract") or (
+    "--- 结果投递约定（必须遵守） ---\n"
+    "1. 最终结果直接作为本会话的最终回复输出，不要用 orchestration reply 回给发送终端："
+    "该终端属于中转服务，用户看不到，终端关闭后回信即丢失。\n"
+    "2. 需要用户拍板时，在结论里明确列出问题与选项。\n"
+    "3. 用户确认后，把精炼结论（评审意见/调查结论/修复说明）作为评论贴回上文 URL 指向的原 issue/MR，"
+    "让提问人直接在 GitLab 收到结果；贴回的评论里不要 @ 任何 bot。\n"
+)
 
 _lock = threading.Lock()
 _seen: dict[str, float] = {}
@@ -223,7 +235,7 @@ def dump_payload(payload: dict, stem: str) -> Path | None:
 
 
 def event_body(payload: dict, intro: list[str]) -> str:
-    lines = [*intro, "", "--- full GitLab payload ---", json.dumps(payload, ensure_ascii=False, indent=2)]
+    lines = [*intro, "", REPLY_CONTRACT, "", "--- full GitLab payload ---", json.dumps(payload, ensure_ascii=False, indent=2)]
     return "\n".join(lines)
 
 
@@ -402,11 +414,32 @@ class Handler(BaseHTTPRequestHandler):
             dispatch(bot, subject, body, f"note on {kind_label} #{iid}")
 
 
+def drain_mailbox() -> None:
+    """Consume bot replies from the relay terminal mailbox into results/ so they survive terminal closure."""
+    while True:
+        time.sleep(DRAIN_INTERVAL)
+        handle = acquire_from_handle()
+        if not handle or not _ORCA:
+            continue
+        data = _orca_json(["orchestration", "check", "--terminal", handle])
+        msgs = ((data or {}).get("result", {}) or {}).get("messages") or []
+        for m in msgs:
+            mid = str(m.get("id") or uuid.uuid4().hex[:8])
+            path = RESULTS_DIR / f"{mid}.json"
+            try:
+                path.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+                log(f"mailbox drained: {mid} -> {path.name} ({m.get('subject', '')[:80]})")
+            except OSError as exc:
+                log(f"result write failed {mid}: {exc}")
+
+
 def main() -> None:
     mode = f"override={FROM_HANDLE_OVERRIDE}" if FROM_HANDLE_OVERRIDE else f"auto (terminal_title={TERMINAL_TITLE!r})"
     log(f"relay starting: {HOST}:{PORT} bots={sorted(BOTS)} default={DEFAULT_BOT}, orca={_ORCA or 'NOT FOUND'}, from_handle: {mode}")
     if not BOTS:
         log("WARNING: no bots configured; nothing will ever be woken")
+    threading.Thread(target=drain_mailbox, daemon=True).start()
+    log(f"mailbox drain thread started (interval={DRAIN_INTERVAL}s, results_dir={RESULTS_DIR})")
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     try:
         server.serve_forever()

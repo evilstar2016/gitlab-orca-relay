@@ -35,6 +35,7 @@ GitLab(内网) ──POST /gitlab──> relay.py(本机 :8787)
 | `start-relay.bat` | Windows 双击启动 |
 | `test-send.py` | 发假 GitLab webhook 验证全链路 |
 | `payloads/` | 每次事件落盘的完整 payload（bot 可自行读取） |
+| `results/` | bot 的回信归档（relay 自动消费其终端信箱并落盘，终端关闭也不丢） |
 
 ## 使用步骤
 
@@ -82,6 +83,10 @@ GitLab(内网) ──POST /gitlab──> relay.py(本机 :8787)
 | `ignore_usernames` | `[]` | 忽略这些 GitLab 用户名的评论（可加 bot 自己的 GitLab 账号防循环） |
 | `actions` | `["open","reopen"]` | 触发分发的 issue 动作（加 `update` 会很吵） |
 | `dedup_seconds` | 120 | 事件去重窗口 |
+| `payload_dir` | `payloads` | 事件 payload 落盘目录（bot 可自行读取） |
+| `results_dir` | `results` | bot 回信落盘目录（信箱自动消费） |
+| `drain_interval_seconds` | `30` | 信箱消费线程轮询间隔 |
+| `reply_contract` | 内置 | 派发正文里附带的"结果投递约定"文本，可覆盖 |
 | `bot_name` | （旧版） | 兼容旧配置：`bots` 未配置时作为唯一花名册成员 |
 
 ## 开机自启（可选）
@@ -96,7 +101,7 @@ macOS/Linux 用 launchd / systemd user unit / `~/.config/autostart` 包一层即
 ## 已知取舍
 
 - orca 应用没在运行 / 机器离线时事件会丢（CLI 方案无云端排队）。relay 无重试队列，失败投递在 GitLab Webhook 页面可见，可手动重发。
-- bot 被 @ 唤醒后，它的回复落在 relay 的发件终端（`from_handle`）的信箱里，**不会自动回到 GitLab**；要回帖需要 bot 侧自己配 GitLab 写入（MCP 应用或 glab）。
+- bot 回信通道：每条派发正文末尾都带"结果投递约定"，要求 bot 把最终结果留在其会话内、并把精炼结论贴回原 GitLab issue/MR 评论。即便 bot 仍违规用 `orchestration reply` 回终端信箱，relay 的信箱消费线程（每 30s）也会把回信归档到 `results/`，三重保障不丢结果。
 - `--subject` 长度有限（标题截 60 字符、评论截 80 字符），完整事件正文通过 `--body-file` 作为邮件正文传给 bot，payload 另落盘 `payloads/` 备查。
 - secret 注意别外泄；泄露后改 `config.json` 并同步 GitLab。
 - 循环风险：如果 bot 将来通过 GitLab 应用回帖，把它发评论用的 GitLab 用户名加进 `ignore_usernames`。

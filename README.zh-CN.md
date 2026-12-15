@@ -100,6 +100,17 @@ GitLab(内网) ──POST /gitlab──> relay.py(本机 :8787)
 
 *relay 的"发件信箱"：首次派发后 orca 标签栏里会出现 `gitlab-orca-relay` 终端——别关它。*
 
+## Agent 一键安装（skill）
+
+仓库自带一份面向 agent 的 skill（`skills/gitlab-orca-relay-setup/SKILL.md`），配合零依赖的 `setup.py`：
+
+```
+python setup.py check              # 环境体检；有 FAIL 时退出码为 1
+python setup.py install [--autostart]  # 初始化 config + 自动生成 secret + 防火墙规则
+python setup.py start              # 新开控制台启动 relay
+python setup.py test               # 安全冒烟测试（不会唤醒 bot）
+```
+
 ## config.json 字段
 
 | 字段 | 默认 | 说明 |

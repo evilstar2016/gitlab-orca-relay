@@ -1,0 +1,66 @@
+---
+name: gitlab-orca-relay-setup
+description: Detect, install, configure and verify gitlab-orca-relay — a local relay service that receives GitLab webhooks (issues / merge requests / comments) and wakes orca bots by @mention. Use when setting up the relay on a machine, when GitLab issue/MR @mentions are not reaching orca bots, or when diagnosing the webhook pipeline (secret mismatch, port conflict, stale terminal identity, firewall).
+---
+
+# gitlab-orca-relay setup skill
+
+Relay chain: `GitLab webhook → relay.py (:8787) → orca orchestration send → bot opens a new chat`.
+All local, no Orca Cloud. Repo root contains `setup.py` (stdlib-only, no pip deps) — it is the primary tool; this file is the workflow around it.
+
+## Workflow
+
+### 1. Detect
+
+Run from the repo root:
+
+```
+python setup.py check
+```
+
+Exit code 0 = environment ready; 1 = at least one FAIL. Every line carries its own fix hint. Fix FAILs before continuing (step 2 covers most of them).
+
+### 2. Install / configure
+
+```
+python setup.py install --autostart    # config init + auto secret + firewall + login autostart (Windows)
+python setup.py start                  # launch relay in its own console
+python setup.py test                   # safe end-to-end smoke (no bot woken)
+```
+
+- `install` creates `config.json` from `config.example.json` and generates a random `gitlab_secret` if missing/placeholder.
+- **Ask the user** before `--autostart` (it writes HKCU Run; if `schtasks.exe` is blocked by machine policy, the Run-key route is the fallback and is what `install` uses).
+
+### 3. What the agent must confirm with the user (not guessable)
+
+1. **Bot names**: `config.json` → `bots` roster keys must match orca bot names **exactly** (case-insensitive match in relay, but orca itself needs the bot to exist). Never invent names.
+2. **`default_bot` / `default_mr_bot`**: null = require explicit @mention; a name = auto-fallback for unmentioned new issues/MRs. Confirm the desired policy.
+3. **GitLab side** (user does this in the browser, agent provides exact values):
+   - Repo → Settings → Webhooks → URL `http://<this machine's intranet IP>:8787/gitlab`, Secret token = `gitlab_secret` from config.json.
+   - Trigger: **Issues events** + **Merge request events** + **Comments events** (all three).
+4. **Live verification**: `python test-send.py --bot <rostered-bot>` wakes a real bot — only run with the user's OK. `--no-mention` (default via `setup.py test`) is always safe.
+
+### 4. Diagnose "bot not woken" (most common complaints)
+
+| Symptom (relay.log) | Cause | Fix |
+|---|---|---|
+| `401 bad or missing X-Gitlab-Token` | Secret mismatch | Same value in config.json and GitLab webhook; restart relay after edit |
+| request logged but `ignored object_kind=` / `ignored action=` | GitLab "Test" button payload or non-issue event | Normal for Test payloads (they lack `action`); trigger with a real issue/MR |
+| `@xxx mentioned but not in roster` | Bot name typo or bot not in roster | Fix spelling or add to `bots`; restart relay |
+| `no rostered @mention, nobody woken` | No @ in body/comment and no default bot | @ the bot, or set `default_bot`/`default_mr_bot` |
+| config edits have no effect | Old relay process still bound to :8787 | Kill ALL python processes running relay.py, start once (see footgun below) |
+| dispatch `sent` but bot silent | Sender terminal stale | `python setup.py check` re-acquires identity; see relay README "identity" |
+
+**Port double-bind footgun (Windows)**: re-binding :8787 with `SO_REUSEADDR` does NOT fail — a stale relay process silently answers instead of the new one. When config/code changed, always kill every `python ... relay.py` process before starting again, and verify `/health` output matches the new config (roster list).
+
+## Files
+
+| Path | Role |
+|---|---|
+| `setup.py` | check / install / start / test (agent entrypoint) |
+| `relay.py` | the service itself |
+| `config.json` | runtime config + secret (never commit; in .gitignore) |
+| `config.example.json` | template for fresh installs |
+| `test-send.py` | fake GitLab webhooks (`--mr`, `--comment`, `--no-mention`, `--bot`) |
+| `start-relay.bat` | Windows launcher (also the autostart target) |
+| `relay.log` / `payloads/` / `results/` | runtime artifacts (gitignored) |

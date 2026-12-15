@@ -100,6 +100,17 @@ GitLab(intranet) ──POST /gitlab──> relay.py(local :8787)
 
 *The relay's outbox: the `gitlab-orca-relay` terminal tab appears in orca once the relay first dispatches — leave it open.*
 
+## One-shot setup for agents
+
+An agent-facing skill ships in this repo (`skills/gitlab-orca-relay-setup/SKILL.md`), backed by a zero-dependency `setup.py`:
+
+```
+python setup.py check              # environment report; exit 1 on any FAIL
+python setup.py install [--autostart]  # config init + generated secret + firewall rule
+python setup.py start              # launch the relay in a new console
+python setup.py test               # safe smoke test (no bot woken)
+```
+
 ## config.json fields
 
 | Field | Default | Description |

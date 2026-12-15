@@ -84,6 +84,14 @@ GitLab(intranet) ──POST /gitlab──> relay.py(local :8787)
    ```
 8. **End-to-end via GitLab**: create an issue with `@issue-master please handle xxx` in the body, or comment `@kb-worker take a look`, then watch `relay.log` and the bot's chat.
 
+![relay.log: POST /gitlab requests from GitLab answered 200, then dispatch lines like "note on issue #97 -> bot:issue-master: sent"](docs/images/06-relay-log-issue.png)
+
+*In `relay.log`: every webhook POST gets a 200, followed by one dispatch line per targeted bot — `sent` means the orca CLI accepted the wake.*
+
+![relay.log: an MR comment dispatched to pr-master ("note on MR #90 -> bot:pr-master: sent")](docs/images/06-relay-log-mr.png)
+
+*Same flow for merge requests: comments on an MR land with the bot after `@pr-master`.*
+
 ![The woken bot session in orca: titled from the subject, state working, running commands](docs/images/07-bot-session.png)
 
 *What success looks like: the @mention lands as a new chat on the bot, already working through the event.*

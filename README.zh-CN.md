@@ -84,6 +84,14 @@ GitLab(内网) ──POST /gitlab──> relay.py(本机 :8787)
    ```
 8. **GitLab 侧验证**：建一个 issue 正文写 `@issue-master 请处理 xxx`，或在其下评论 `@kb-worker 看下这个`，看 `relay.log` 和对应 bot 的聊天。
 
+![relay.log：GitLab 发来的 POST /gitlab 均返回 200，随后是派发行（note on issue #97 -> bot:issue-master: sent）](docs/images/06-relay-log-issue.png)
+
+*`relay.log` 里：每个 webhook POST 记录一条 200，接着每个目标 bot 各一条派发行——`sent` 表示 orca CLI 已接受唤醒。*
+
+![relay.log：MR 评论派发给 pr-master（note on MR #90 -> bot:pr-master: sent）](docs/images/06-relay-log-mr.png)
+
+*MR 同理：MR 下的评论 @pr-master 后同样落地派发。*
+
 ![orca 里被唤醒的会话：标题由 subject 生成，正在处理](docs/images/07-bot-session.png)
 
 *跑通的样子：@ 提及落成 bot 上的新会话，状态"已工作、正在运行命令"。*

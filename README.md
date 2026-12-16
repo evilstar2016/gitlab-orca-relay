@@ -131,7 +131,7 @@ python setup.py test               # safe smoke test (no bot woken)
 | `payload_dir` | `payloads` | Where event payloads are dumped (bots can read them) |
 | `results_dir` | `results` | Where bot replies are archived (mailbox is drained automatically) |
 | `drain_interval_seconds` | `30` | Polling interval of the mailbox drain / retry thread |
-| `dispatch_retries` | `60` | Max attempts per failed wake (queued events are retried every drain tick, ~30 min at defaults); queue is in-memory and cleared on relay restart |
+| `dispatch_retries` | `60` | Max attempts per failed wake (queued events are retried every drain tick, ~30 min at defaults); queue is in-memory and cleared on relay restart. Retries are idempotent: the orca mutation request ID from the failed attempt is reused via `--retry-request`, so an event is delivered at most once |
 | `reply_contract` | built-in | The "result delivery contract" text appended to every dispatch body; overridable |
 | `bot_name` | (legacy) | Back-compat: used as the sole roster member when `bots` is not configured |
 

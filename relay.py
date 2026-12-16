@@ -195,17 +195,22 @@ def mentioned_bots(text: str) -> tuple[list[str], bool]:
 
 
 STALE_MARKERS = ("terminal_handle_stale", "terminal_gone", "no_active_sender_terminal")
+MUTATION_ID_RE = re.compile(
+    r"mutation request ID:\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
+)
 
 
-def send_to_bot(bot: str, subject: str, body: str) -> str:
+def send_to_bot(bot: str, subject: str, body: str,
+                retry_request: str | None = None) -> tuple[str, str | None]:
+    """Send one wake; returns (result, mutation request id for idempotent retry)."""
     global _ORCA
     if not _ORCA:
         _ORCA = find_orca()
         if not _ORCA:
-            return "orca CLI not found on PATH; wake skipped"
+            return "orca CLI not found on PATH; wake skipped", retry_request
     handle = acquire_from_handle()
     if not handle:
-        return "no sender terminal handle; wake skipped"
+        return "no sender terminal handle; wake skipped", retry_request
     opts = BOTS.get(bot, {})
     send_type = str(opts.get("send_type") or CONFIG.get("send_type", "handoff"))
     result = "unreachable"
@@ -218,6 +223,8 @@ def send_to_bot(bot: str, subject: str, body: str) -> str:
             "--body-file", "-",
             "--from", handle,
         ]
+        if retry_request:
+            cmd += ["--retry-request", retry_request]
         chat = opts.get("chat") or CONFIG.get("chat")
         if chat:
             cmd += ["--chat", str(chat)]
@@ -227,19 +234,24 @@ def send_to_bot(bot: str, subject: str, body: str) -> str:
                 encoding="utf-8", errors="replace",
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            return f"orca CLI failed to run: {exc}"
+            return f"orca CLI failed to run: {exc}", retry_request
         if proc.returncode == 0:
-            return "sent"
+            return "sent", retry_request
         err = (proc.stderr or proc.stdout or "").strip()[:300]
         result = f"orca CLI exit {proc.returncode}: {err}"
+        if not retry_request:
+            m = MUTATION_ID_RE.search((proc.stderr or "") + (proc.stdout or ""))
+            if m:
+                retry_request = m.group(1)
+                result = (f"orca CLI exit {proc.returncode} "
+                          f"(mutation request {retry_request} kept for idempotent retry): {err[:200]}")
         stale = any(marker in err for marker in STALE_MARKERS)
         if not stale or FROM_HANDLE_OVERRIDE or attempt == 2:
-            return result
+            return result, retry_request
         handle = acquire_from_handle(force_refresh=True)
         if not handle:
-            return result
-        result = "unreachable"
-    return result
+            return result, retry_request
+    return result, retry_request
 
 
 RETRY_LIMIT = int(CONFIG.get("dispatch_retries", 60))  # attempts; ~30 min at 30s drain interval
@@ -249,17 +261,17 @@ _pending_lock = threading.Lock()
 
 
 def dispatch(bot: str, subject: str, body: str, tag: str) -> None:
-    result = send_to_bot(bot, subject[:500], body)
+    result, request_id = send_to_bot(bot, subject[:500], body)
     log(f"{tag} -> bot:{bot}: {result}")
     if result != "sent":
         with _pending_lock:
             _pending.append({"bot": bot, "subject": subject[:500], "body": body,
-                             "tag": tag, "tries": 1})
+                             "tag": tag, "tries": 1, "request_id": request_id})
         log(f"{tag} -> bot:{bot}: queued for retry (orca runtime unavailable?)")
 
 
 def flush_pending() -> None:
-    """Retry failed wakes from the drain thread until they land or RETRY_LIMIT is hit."""
+    """Retry failed wakes idempotently (--retry-request) until they land or RETRY_LIMIT is hit."""
     with _pending_lock:
         queue, _pending[:] = _pending[:], []
     if not queue:
@@ -268,7 +280,12 @@ def flush_pending() -> None:
     still: list[dict] = []
     for item in queue:
         item["tries"] += 1
-        result = send_to_bot(item["bot"], item["subject"], item["body"])
+        result, request_id = send_to_bot(
+            item["bot"], item["subject"], item["body"],
+            retry_request=item.get("request_id"),
+        )
+        if request_id:
+            item["request_id"] = request_id
         if result == "sent":
             log(f"retry ok: {item['tag']} -> bot:{item['bot']} (attempt {item['tries']})")
         elif item["tries"] >= RETRY_LIMIT:

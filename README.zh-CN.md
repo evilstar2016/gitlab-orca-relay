@@ -131,7 +131,7 @@ python setup.py test               # 安全冒烟测试（不会唤醒 bot）
 | `payload_dir` | `payloads` | 事件 payload 落盘目录（bot 可自行读取） |
 | `results_dir` | `results` | bot 回信落盘目录（信箱自动消费） |
 | `drain_interval_seconds` | `30` | 信箱消费 / 重试线程轮询间隔 |
-| `dispatch_retries` | `60` | 单次派发失败的最大重试次数（每个 drain 周期重试一次，默认约 30 分钟）；重试队列为内存态，relay 重启后清空 |
+| `dispatch_retries` | `60` | 单次派发失败的最大重试次数（每个 drain 周期重试一次，默认约 30 分钟）；重试队列为内存态，relay 重启后清空。重试是**幂等**的：失败时从 CLI 错误输出捕获 orca 的 mutation request ID，重试时通过 `--retry-request` 复用同一操作身份，同一事件至多送达一次 |
 | `reply_contract` | 内置 | 派发正文里附带的"结果投递约定"文本，可覆盖 |
 | `bot_name` | （旧版） | 兼容旧配置：`bots` 未配置时作为唯一花名册成员 |
 

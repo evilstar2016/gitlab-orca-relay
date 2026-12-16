@@ -53,6 +53,8 @@ python setup.py test                   # safe end-to-end smoke (no bot woken)
 | `runtime_unavailable` / `Could not read Orca runtime metadata` at boot | Relay auto-started before the orca app finished launching | Normal; since v6 the wake is queued and retried every drain tick — no action needed unless the log also shows `retry gave up` |
 | `orchestration check failed: [WinError 2]` repeatedly | orca was updating/restarting and its CLI exe was momentarily replaced | Self-heals: the relay re-resolves the CLI path and keeps retrying; repeated identical errors are logged at most every 10th tick |
 
+**Retry idempotency**: failed wakes capture orca's `mutation request ID` from the CLI error output and retry with `--retry-request <id>`, so orca replays/joins the same operation and delivers **at most once**. Residual at-least-once window: a timeout where the CLI died before printing its request ID (rare; send normally returns in <2s).
+
 **Port double-bind footgun (Windows)**: re-binding :8787 with `SO_REUSEADDR` does NOT fail — a stale relay process silently answers instead of the new one. When config/code changed, always kill every `python ... relay.py` process before starting again, and verify `/health` output matches the new config (roster list).
 
 ## Files

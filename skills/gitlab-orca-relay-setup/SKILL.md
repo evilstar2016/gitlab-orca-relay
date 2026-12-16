@@ -50,6 +50,8 @@ python setup.py test                   # safe end-to-end smoke (no bot woken)
 | `no rostered @mention, nobody woken` | No @ in body/comment and no default bot | @ the bot, or set `default_bot`/`default_mr_bot` |
 | config edits have no effect | Old relay process still bound to :8787 | Kill ALL python processes running relay.py, start once (see footgun below) |
 | dispatch `sent` but bot silent | Sender terminal stale | `python setup.py check` re-acquires identity; see relay README "identity" |
+| `runtime_unavailable` / `Could not read Orca runtime metadata` at boot | Relay auto-started before the orca app finished launching | Normal; since v6 the wake is queued and retried every drain tick — no action needed unless the log also shows `retry gave up` |
+| `orchestration check failed: [WinError 2]` repeatedly | orca was updating/restarting and its CLI exe was momentarily replaced | Self-heals: the relay re-resolves the CLI path and keeps retrying; repeated identical errors are logged at most every 10th tick |
 
 **Port double-bind footgun (Windows)**: re-binding :8787 with `SO_REUSEADDR` does NOT fail — a stale relay process silently answers instead of the new one. When config/code changed, always kill every `python ... relay.py` process before starting again, and verify `/health` output matches the new config (roster list).
 

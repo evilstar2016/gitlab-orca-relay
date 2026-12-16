@@ -71,12 +71,23 @@ _seen: dict[str, float] = {}
 _handle_lock = threading.Lock()
 _cached_handle: str | None = None
 
-_ORCA = None
-for _name in ("orca", "orca.cmd", "orca.exe"):
-    _found = shutil.which(_name)
-    if _found:
-        _ORCA = _found
-        break
+ORCA_FALLBACKS = [
+    Path.home() / "AppData/Local/Programs/orca/resources/bin/orca.EXE",
+]
+
+
+def find_orca() -> str | None:
+    for name in ("orca", "orca.cmd", "orca.exe"):
+        hit = shutil.which(name)
+        if hit:
+            return hit
+    for cand in ORCA_FALLBACKS:
+        if cand.exists():
+            return str(cand)
+    return None
+
+
+_ORCA = find_orca()
 
 
 def log(msg: str) -> None:
@@ -105,29 +116,38 @@ def mark_seen(key: str) -> bool:
         return True
 
 
-def _orca_json(args: list[str]) -> dict | None:
+def _orca_json(args: list[str], quiet: bool = False) -> dict | None:
     """Run an orca CLI command with --json and parse its reply (noise may precede the JSON)."""
+    global _ORCA
     try:
         proc = subprocess.run(
             [_ORCA, *args, "--json"], cwd=str(BASE), capture_output=True, text=True,
             timeout=30, encoding="utf-8", errors="replace",
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        log(f"orca {' '.join(args[:2])} failed: {exc}")
+        if isinstance(exc, OSError) and getattr(exc, "errno", None) == 2:
+            fresh = find_orca()
+            if fresh and fresh != _ORCA:
+                log(f"orca CLI re-resolved: {fresh} (previous path vanished, e.g. during an orca update)")
+                _ORCA = fresh
+        if not quiet:
+            log(f"orca {' '.join(args[:2])} failed: {exc}")
         return None
     out = (proc.stdout or "").strip()
     start = out.find("{")
     if start < 0 or proc.returncode != 0:
-        log(f"orca {' '.join(args[:2])} unusable output (exit {proc.returncode}): {out[:200]}")
+        if not quiet:
+            log(f"orca {' '.join(args[:2])} unusable output (exit {proc.returncode}): {out[:200]}")
         return None
     try:
         return json.loads(out[start:])
     except ValueError as exc:
-        log(f"orca {' '.join(args[:2])} bad json: {exc}")
+        if not quiet:
+            log(f"orca {' '.join(args[:2])} bad json: {exc}")
         return None
 
 
-def acquire_from_handle(force_refresh: bool = False) -> str | None:
+def acquire_from_handle(force_refresh: bool = False, quiet: bool = False) -> str | None:
     """Resolve the relay's sender identity: explicit override, else its titled terminal (reuse or create)."""
     global _cached_handle
     if FROM_HANDLE_OVERRIDE:
@@ -135,20 +155,21 @@ def acquire_from_handle(force_refresh: bool = False) -> str | None:
     with _handle_lock:
         if _cached_handle and not force_refresh:
             return _cached_handle
-        listing = _orca_json(["terminal", "list", "--include-visual-layouts"])
+        listing = _orca_json(["terminal", "list", "--include-visual-layouts"], quiet=quiet)
         for term in (listing or {}).get("result", {}).get("terminals", []):
             if term.get("title") == TERMINAL_TITLE and not term.get("orphaned"):
                 _cached_handle = str(term.get("handle", "")) or None
                 if _cached_handle:
                     log(f"from_handle reused: {_cached_handle} (existing '{TERMINAL_TITLE}' terminal)")
                     return _cached_handle
-        created = _orca_json(["terminal", "create", "--title", TERMINAL_TITLE, "--keep-open"])
+        created = _orca_json(["terminal", "create", "--title", TERMINAL_TITLE, "--keep-open"], quiet=quiet)
         handle = ((created or {}).get("result", {}).get("terminal") or {}).get("handle")
         if handle:
             _cached_handle = str(handle)
             log(f"from_handle created: {_cached_handle} (new '{TERMINAL_TITLE}' terminal)")
             return _cached_handle
-        log("no sender terminal handle available; wake skipped")
+        if not quiet:
+            log("no sender terminal handle available; wake skipped")
         return None
 
 
@@ -177,8 +198,11 @@ STALE_MARKERS = ("terminal_handle_stale", "terminal_gone", "no_active_sender_ter
 
 
 def send_to_bot(bot: str, subject: str, body: str) -> str:
+    global _ORCA
     if not _ORCA:
-        return "orca CLI not found on PATH; wake skipped"
+        _ORCA = find_orca()
+        if not _ORCA:
+            return "orca CLI not found on PATH; wake skipped"
     handle = acquire_from_handle()
     if not handle:
         return "no sender terminal handle; wake skipped"
@@ -218,9 +242,41 @@ def send_to_bot(bot: str, subject: str, body: str) -> str:
     return result
 
 
+RETRY_LIMIT = int(CONFIG.get("dispatch_retries", 60))  # attempts; ~30 min at 30s drain interval
+
+_pending: list[dict] = []
+_pending_lock = threading.Lock()
+
+
 def dispatch(bot: str, subject: str, body: str, tag: str) -> None:
     result = send_to_bot(bot, subject[:500], body)
     log(f"{tag} -> bot:{bot}: {result}")
+    if result != "sent":
+        with _pending_lock:
+            _pending.append({"bot": bot, "subject": subject[:500], "body": body,
+                             "tag": tag, "tries": 1})
+        log(f"{tag} -> bot:{bot}: queued for retry (orca runtime unavailable?)")
+
+
+def flush_pending() -> None:
+    """Retry failed wakes from the drain thread until they land or RETRY_LIMIT is hit."""
+    with _pending_lock:
+        queue, _pending[:] = _pending[:], []
+    if not queue:
+        return
+    log(f"retrying {len(queue)} queued dispatch(es)")
+    still: list[dict] = []
+    for item in queue:
+        item["tries"] += 1
+        result = send_to_bot(item["bot"], item["subject"], item["body"])
+        if result == "sent":
+            log(f"retry ok: {item['tag']} -> bot:{item['bot']} (attempt {item['tries']})")
+        elif item["tries"] >= RETRY_LIMIT:
+            log(f"retry gave up after {item['tries']} attempts: {item['tag']} -> bot:{item['bot']}: {result}")
+        else:
+            still.append(item)
+    with _pending_lock:
+        _pending.extend(still)
 
 
 def dump_payload(payload: dict, stem: str) -> Path | None:
@@ -415,13 +471,26 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def drain_mailbox() -> None:
-    """Consume bot replies from the relay terminal mailbox into results/ so they survive terminal closure."""
+    """Consume bot replies from the relay terminal mailbox into results/; retry failed dispatches."""
+    fails = 0
     while True:
         time.sleep(DRAIN_INTERVAL)
-        handle = acquire_from_handle()
+        flush_pending()
+        handle = acquire_from_handle(quiet=True)
         if not handle or not _ORCA:
+            fails += 1
+            if fails == 1 or fails % 10 == 0:
+                log(f"orca runtime not ready yet (x{fails}); will keep retrying every {DRAIN_INTERVAL}s")
             continue
-        data = _orca_json(["orchestration", "check", "--terminal", handle])
+        data = _orca_json(["orchestration", "check", "--terminal", handle], quiet=True)
+        if data is None:
+            fails += 1
+            if fails == 1 or fails % 10 == 0:
+                log(f"orchestration check failed (x{fails}); orca may be restarting/updating, will keep retrying")
+            continue
+        if fails:
+            log(f"orca runtime back after {fails} failed check(s)")
+        fails = 0
         msgs = ((data or {}).get("result", {}) or {}).get("messages") or []
         for m in msgs:
             mid = str(m.get("id") or uuid.uuid4().hex[:8])

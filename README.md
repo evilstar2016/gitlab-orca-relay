@@ -130,7 +130,8 @@ python setup.py test               # safe smoke test (no bot woken)
 | `dedup_seconds` | 120 | Event dedup window |
 | `payload_dir` | `payloads` | Where event payloads are dumped (bots can read them) |
 | `results_dir` | `results` | Where bot replies are archived (mailbox is drained automatically) |
-| `drain_interval_seconds` | `30` | Polling interval of the mailbox drain thread |
+| `drain_interval_seconds` | `30` | Polling interval of the mailbox drain / retry thread |
+| `dispatch_retries` | `60` | Max attempts per failed wake (queued events are retried every drain tick, ~30 min at defaults); queue is in-memory and cleared on relay restart |
 | `reply_contract` | built-in | The "result delivery contract" text appended to every dispatch body; overridable |
 | `bot_name` | (legacy) | Back-compat: used as the sole roster member when `bots` is not configured |
 
@@ -145,7 +146,7 @@ On macOS/Linux, wrap `python relay.py` with launchd / a systemd user unit / `~/.
 
 ## Known trade-offs
 
-- Events are lost when the orca app isn't running / the machine is offline (the CLI route has no cloud queue). The relay has no retry queue; failed deliveries are visible on the GitLab Webhooks page for manual redelivery.
+- If orca isn't running yet (e.g. the relay auto-starts at login before orca), failed wakes are **queued and retried** every drain tick until they land or `dispatch_retries` is exhausted (~30 min at defaults) — log lines say `queued for retry` / `retry ok`. If the relay itself restarts before retrying, the in-memory queue is cleared; failed deliveries remain visible on the GitLab Webhooks page for manual redelivery. During an orca update the CLI path may vanish momentarily (`WinError 2`); the relay re-resolves it automatically.
 - Reply channel: every dispatch body ends with a "result delivery contract" instructing the bot to keep the final result inside its own chat and post a condensed conclusion back to the original GitLab issue/MR **after user confirmation**. Even if the bot still misuses `orchestration reply` into the relay's terminal mailbox, the mailbox drain thread (every 30s) archives replies to `results/` — three layers, no lost results.
 - `--subject` length is limited (titles truncated to 60 chars, comments to 80); the full event text travels via `--body-file` as the message body, and the raw payload is dumped to `payloads/` for reference.
 - Keep the secret out of logs and repos; if it leaks, change `gitlab_secret` in `config.json` and update GitLab to match.

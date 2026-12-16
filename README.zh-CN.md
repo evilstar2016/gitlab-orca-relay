@@ -130,7 +130,8 @@ python setup.py test               # 安全冒烟测试（不会唤醒 bot）
 | `dedup_seconds` | 120 | 事件去重窗口 |
 | `payload_dir` | `payloads` | 事件 payload 落盘目录（bot 可自行读取） |
 | `results_dir` | `results` | bot 回信落盘目录（信箱自动消费） |
-| `drain_interval_seconds` | `30` | 信箱消费线程轮询间隔 |
+| `drain_interval_seconds` | `30` | 信箱消费 / 重试线程轮询间隔 |
+| `dispatch_retries` | `60` | 单次派发失败的最大重试次数（每个 drain 周期重试一次，默认约 30 分钟）；重试队列为内存态，relay 重启后清空 |
 | `reply_contract` | 内置 | 派发正文里附带的"结果投递约定"文本，可覆盖 |
 | `bot_name` | （旧版） | 兼容旧配置：`bots` 未配置时作为唯一花名册成员 |
 
@@ -145,7 +146,7 @@ macOS/Linux 用 launchd / systemd user unit / `~/.config/autostart` 包一层即
 
 ## 已知取舍
 
-- orca 应用没在运行 / 机器离线时事件会丢（CLI 方案无云端排队）。relay 无重试队列，失败投递在 GitLab Webhook 页面可见，可手动重发。
+- orca 没在运行（比如 relay 随登录自启但 orca 还没起来）时，派发失败的事件会**进入重试队列**，每个 drain 周期补投一次，直到成功或 `dispatch_retries` 用尽（默认约 30 分钟）——日志表现为 `queued for retry` / `retry ok`。若 relay 自身在补投前重启，内存队列会清空；失败投递仍可在 GitLab Webhooks 页面手动重发。orca 更新期间 CLI 路径可能瞬间消失（`WinError 2`），relay 会自动重新解析路径。
 - bot 回信通道：每条派发正文末尾都带"结果投递约定"，要求 bot 把最终结果留在其会话内、并把精炼结论贴回原 GitLab issue/MR 评论。即便 bot 仍违规用 `orchestration reply` 回终端信箱，relay 的信箱消费线程（每 30s）也会把回信归档到 `results/`，三重保障不丢结果。
 
 ![派发消息末尾附带的「结果投递约定（必须遵守）」](docs/images/10-reply-contract.png)

@@ -70,6 +70,7 @@ _lock = threading.Lock()
 _seen: dict[str, float] = {}
 _handle_lock = threading.Lock()
 _cached_handle: str | None = None
+_last_orca_err: str = ""
 
 ORCA_FALLBACKS = [
     Path.home() / "AppData/Local/Programs/orca/resources/bin/orca.EXE",
@@ -118,13 +119,14 @@ def mark_seen(key: str) -> bool:
 
 def _orca_json(args: list[str], quiet: bool = False) -> dict | None:
     """Run an orca CLI command with --json and parse its reply (noise may precede the JSON)."""
-    global _ORCA
+    global _ORCA, _last_orca_err
     try:
         proc = subprocess.run(
             [_ORCA, *args, "--json"], cwd=str(BASE), capture_output=True, text=True,
             timeout=30, encoding="utf-8", errors="replace",
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
+        _last_orca_err = f"{type(exc).__name__}: {exc}"
         if isinstance(exc, OSError) and getattr(exc, "errno", None) == 2:
             fresh = find_orca()
             if fresh and fresh != _ORCA:
@@ -136,12 +138,14 @@ def _orca_json(args: list[str], quiet: bool = False) -> dict | None:
     out = (proc.stdout or "").strip()
     start = out.find("{")
     if start < 0 or proc.returncode != 0:
+        _last_orca_err = f"exit {proc.returncode}: {(proc.stderr or out or '')[:200]}"
         if not quiet:
             log(f"orca {' '.join(args[:2])} unusable output (exit {proc.returncode}): {out[:200]}")
         return None
     try:
         return json.loads(out[start:])
     except ValueError as exc:
+        _last_orca_err = f"bad json: {exc}: {out[:200]}"
         if not quiet:
             log(f"orca {' '.join(args[:2])} bad json: {exc}")
         return None
@@ -194,7 +198,10 @@ def mentioned_bots(text: str) -> tuple[list[str], bool]:
     return hits, had
 
 
-STALE_MARKERS = ("terminal_handle_stale", "terminal_gone", "no_active_sender_terminal")
+STALE_MARKERS = (
+    "terminal_handle_stale", "terminal_gone", "no_active_sender_terminal",
+    "stable_pane_required",
+)
 MUTATION_ID_RE = re.compile(
     r"mutation request ID:\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
 )
@@ -497,13 +504,15 @@ def drain_mailbox() -> None:
         if not handle or not _ORCA:
             fails += 1
             if fails == 1 or fails % 10 == 0:
-                log(f"orca runtime not ready yet (x{fails}); will keep retrying every {DRAIN_INTERVAL}s")
+                log(f"orca runtime not ready yet (x{fails}): {_last_orca_err or 'no handle'}")
             continue
         data = _orca_json(["orchestration", "check", "--terminal", handle], quiet=True)
         if data is None:
             fails += 1
             if fails == 1 or fails % 10 == 0:
-                log(f"orchestration check failed (x{fails}); orca may be restarting/updating, will keep retrying")
+                log(f"orchestration check failed (x{fails}): {_last_orca_err}; will keep retrying")
+            # orca 更新/重启会重建终端换 handle，缓存句柄已死；强制重解析自愈
+            acquire_from_handle(force_refresh=True, quiet=True)
             continue
         if fails:
             log(f"orca runtime back after {fails} failed check(s)")
